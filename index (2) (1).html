@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Peta Bobot Dijkstra: Gombong ke Kebumen</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--ink:#14303f;--muted:#5d7480;--bg:#f3f7f6;--line:#d8e4e2;--road:#0f766e;--bad:#b42318}
+*{box-sizing:border-box}
+body{margin:0;font:15px system-ui,sans-serif;color:var(--ink);background:var(--bg);display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) 420px;height:100vh;height:100dvh}
+header{grid-column:1/-1;background:var(--road);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
+h1{font-size:18px;margin:0}header p{margin:2px 0 0;font-size:13px}
+main{position:relative;min-height:0;isolation:isolate}#map{position:absolute;inset:0}
+#modes{position:absolute;z-index:1000;left:50%;bottom:28px;transform:translateX(-50%);display:flex;gap:4px;background:#fff;padding:5px;border-radius:14px;box-shadow:0 4px 18px #0004;white-space:nowrap}
+#modes button{border:0}
+#notes{position:absolute;z-index:1000;top:10px;left:56px;right:10px;pointer-events:none}
+#msg,#warn{background:#fffffff2;border-radius:8px;padding:8px 12px;box-shadow:0 2px 8px #0002}
+#warn{display:none;margin-top:6px;color:var(--bad);pointer-events:auto}
+aside{display:flex;flex-direction:column;min-height:0;background:#fff;border-left:1px solid var(--line)}
+nav{display:flex;border-bottom:1px solid var(--line)}
+nav button{flex:1;border:0;border-radius:0;border-bottom:3px solid transparent}
+nav button.on{border-bottom-color:var(--road);color:var(--road);font-weight:700}
+section{display:none;overflow:auto;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}section.on{display:block}
+button,select,input,.file{font:inherit;color:inherit;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 11px;min-height:42px}
+button,.file{cursor:pointer;text-align:center}.file{display:block}
+#modes button.on,#run{background:var(--road);color:#fff}
+.row{display:grid;gap:8px}select{width:100%;min-width:0}
+#result{margin-top:12px;font-size:17px;font-weight:700;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}
+td,th{border-bottom:1px solid var(--line);padding:6px 3px;text-align:left}
+td input{width:82px;padding:6px}td button{padding:6px 9px;min-height:36px;font-size:13px}
+small{color:var(--muted)}
+.node{background:var(--ink);color:#fff;border:3px solid #fff;border-radius:50%;display:flex!important;align-items:center;justify-content:center;font-weight:700;box-shadow:0 2px 6px #0006}
+.node.sel{background:#e0a100;color:#000}
+@media(max-width:760px){body{grid-template:auto minmax(0,55fr) minmax(0,45fr)/minmax(0,1fr)}header p{display:none}aside{border:0;border-top:1px solid var(--line)}input,select{font-size:16px}}
+@media(max-height:500px) and (orientation:landscape){body{grid-template:auto minmax(0,1fr)/minmax(0,1fr) 320px}}
+</style>
+</head>
+<body>
+<header><h1>Bobot Jarak Dijkstra</h1><p>Gombong ke Kebumen, proyek Matematika Diskrit</p></header>
+<main><div id="map"></div>
+<div id="notes"><div id="msg" role="status"></div><div id="warn" role="alert"></div></div>
+<div id="modes"><button data-m="add" class="on">＋ Node</button><button data-m="link">Hubungkan</button><button data-m="edit">Geser</button></div></main>
+<aside>
+<nav id="tabs"><button data-t="t1" class="on">Ruas</button><button data-t="t2">Node</button><button data-t="t3">Rute</button><button data-t="t4">Proyek</button></nav>
+<section id="t1" class="on"><table><thead><tr><th>Ruas</th><th>km</th><th>Sumber</th><th></th></tr></thead><tbody id="edges"></tbody></table></section>
+<section id="t2"><table><tbody id="nodes"></tbody></table></section>
+<section id="t3"><div class="row"><label>Asal<select id="from"></select></label><label>Tujuan<select id="to"></select></label><button id="run">Hitung rute terpendek</button></div><div id="result"></div></section>
+<section id="t4"><div class="row"><button id="fit">Lihat semua node</button><button id="save">Simpan proyek (.json)</button><label class="file">Buka proyek<input type="file" id="open" accept=".json" hidden></label><button id="csv">Ekspor CSV</button><button id="reset">Proyek baru</button></div><p><small>Proyek tersimpan otomatis di browser ini. Untuk pindah perangkat, gunakan Simpan lalu Buka proyek.</small></p></section>
+</aside>
+<script>
+const $=id=>document.getElementById(id);
+function warn(t){$('warn').textContent=t;$('warn').style.display=t?'block':'none'}
+if(!window.L){warn('Leaflet gagal dimuat. Periksa koneksi internet lalu muat ulang.');throw Error('Leaflet')}
+
+const KEY='dijkstra-gombong-kebumen-v2';
+const fresh=()=>({nodes:[
+ {id:'A',name:'Alun-alun Manunggal Gombong',lat:-7.61042,lng:109.51927},
+ {id:'B',name:'Alun-alun Pancasila Kebumen',lat:-7.66870,lng:109.65179}],edges:[]});
+let S=fresh(),mode='add',pick=null,path=[];
+
+/* Peta dan cadangan tile */
+const map=L.map('map').setView([-7.638,109.583],12);
+const osm='&copy; OpenStreetMap contributors';
+const TILES=[
+ ['https://tile.openstreetmap.org/{z}/{x}/{y}.png',osm],
+ ['https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',osm+' &copy; CARTO'],
+ ['https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',osm+', HOT']];
+let ti=location.protocol==='file:'?1:0,tile,errors=0,tried=0;
+function loadTiles(){
+ if(tile)map.removeLayer(tile);
+ errors=0;
+ tile=L.tileLayer(TILES[ti][0],{maxZoom:19,attribution:TILES[ti][1]})
+ .on('tileload',()=>{errors=0;tried=0;warn('')})
+ .on('tileerror',()=>{
+   if(++errors<4)return;
+   if(++tried<TILES.length){ti=(ti+1)%TILES.length;warn('Tile peta gagal, mencoba server cadangan.');loadTiles()}
+   else{warn('Semua server peta gagal. Periksa internet, lalu ketuk di sini untuk mencoba lagi.');errors=-1e9}
+ }).addTo(map);
+}
+$('warn').onclick=()=>{tried=0;warn('');loadTiles()};
+loadTiles();
+const layer=L.layerGroup().addTo(map);
+
+/* Utilitas */
+const node=id=>S.nodes.find(n=>n.id===id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const km=e=>e.manual??e.km;
+function label(i){let s='';for(i++;i>0;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s}
+function nextId(){let i=0;while(node(label(i)))i++;return label(i)}
+function say(t){$('msg').textContent=t}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch{say('Simpan otomatis tidak tersedia. Gunakan Simpan (.json).')}}
+function changed(){path=[];$('result').textContent='';store();draw()}
+
+/* Jalur jalan: OSRM publik, tanpa API key, antrean 1 permintaan per detik */
+let queue=Promise.resolve();
+function route(e){
+ const v=e.v=(e.v||0)+1;
+ e.km=null;e.geo=null;e.source='menghitung';
+ queue=queue.then(async()=>{
+  if(!S.edges.includes(e)||e.v!==v)return;
+  const a=node(e.from),b=node(e.to),q=`${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`;
+  let r=null;
+  for(const base of ['https://routing.openstreetmap.de/routed-car/route/v1/driving/','https://router.project-osrm.org/route/v1/driving/']){
+   const c=new AbortController(),t=setTimeout(()=>c.abort(),10000);
+   try{const res=await fetch(base+q,{signal:c.signal});const j=await res.json();if(j.code==='Ok'){r=j.routes[0];break}}
+   catch(err){console.warn(err)}finally{clearTimeout(t)}
+  }
+  if(!S.edges.includes(e)||e.v!==v)return;
+  if(r){e.km=+(r.distance/1000).toFixed(3);e.geo=r.geometry.coordinates.map(p=>[p[1],p[0]]);e.source='jalan'}
+  else{e.km=+(map.distance(a,b)/1000).toFixed(3);e.geo=[[a.lat,a.lng],[b.lat,b.lng]];e.source='garis lurus'}
+  changed();
+  await new Promise(ok=>setTimeout(ok,1100));
+ });
+}
+
+/* Interaksi */
+map.on('click',ev=>{
+ if(mode!=='add')return;
+ const id=nextId();
+ S.nodes.push({id,name:'Simpang '+id,lat:ev.latlng.lat,lng:ev.latlng.lng});
+ changed();say(`Node ${id} ditambahkan.`);
+});
+function clickNode(id){
+ if(mode!=='link'){say(`Node ${id}: ${node(id).name}`);return}
+ if(!pick){pick=id;say(`Dari ${id}. Ketuk node tujuan.`);draw();return}
+ const a=pick;pick=null;
+ if(a!==id){
+  if(S.edges.some(e=>(e.from===a&&e.to===id)||(e.from===id&&e.to===a)))say('Ruas itu sudah ada.');
+  else{const e={from:a,to:id};S.edges.push(e);route(e);say(`Ruas ${a}–${id} dibuat.`)}
+ }
+ changed();
+}
+function removeNode(id){
+ if(!confirm(`Hapus node ${id} beserta ruasnya?`))return;
+ S.nodes=S.nodes.filter(n=>n.id!==id);
+ S.edges=S.edges.filter(e=>e.from!==id&&e.to!==id);
+ pick=null;changed();
+}
+
+/* Gambar peta dan tabel */
+function draw(){
+ layer.clearLayers();
+ S.edges.forEach(e=>{
+  if(!e.geo)return;
+  const i=path.indexOf(e.from),j=path.indexOf(e.to),on=i>=0&&j>=0&&Math.abs(i-j)===1;
+  L.polyline(e.geo,{color:on?'#e0a100':'#0f766e',weight:on?8:5,dashArray:e.source==='garis lurus'?'8 8':null})
+   .bindTooltip(`${e.from}–${e.to}: ${km(e)} km`).addTo(layer);
+ });
+ S.nodes.forEach(n=>{
+  const m=L.marker([n.lat,n.lng],{draggable:mode==='edit',title:n.name,
+   icon:L.divIcon({className:'node'+(pick===n.id?' sel':''),html:n.id,iconSize:[28,28]})}).addTo(layer);
+  m.on('click',()=>clickNode(n.id));
+  m.on('dragend',()=>{
+   const p=m.getLatLng();n.lat=p.lat;n.lng=p.lng;
+   S.edges.filter(e=>e.from===n.id||e.to===n.id).forEach(e=>{delete e.manual;route(e)});
+   changed();
+  });
+ });
+ $('nodes').innerHTML=S.nodes.map(n=>`<tr><th>${n.id}</th><td>${esc(n.name)}</td><td><button data-ren="${n.id}">Ubah</button> <button data-del="${n.id}">Hapus</button></td></tr>`).join('');
+ $('edges').innerHTML=S.edges.map((e,i)=>`<tr><th>${e.from}–${e.to}</th><td><input type="number" min="0" step="0.001" data-w="${i}" value="${km(e)??''}" aria-label="Bobot ${e.from}-${e.to}"></td><td>${e.manual!=null?'manual':e.source}</td><td><button data-re="${i}" title="Hitung ulang">↻</button> <button data-x="${i}">Hapus</button></td></tr>`).join('')||'<tr><td colspan="4">Pilih Hubungkan, lalu ketuk dua node.</td></tr>';
+ for(const [id,def] of [['from',0],['to',1]]){
+  const el=$(id),old=el.value;
+  el.innerHTML=S.nodes.map(n=>`<option value="${n.id}">${n.id}: ${esc(n.name)}</option>`).join('');
+  el.value=node(old)?old:S.nodes[def]?.id??'';
+  el.style.maxWidth='100%';
+ }
+}
+
+$('nodes').onclick=ev=>{
+ const {ren,del}=ev.target.dataset;
+ if(del)removeNode(del);
+ if(ren){const t=prompt('Nama node',node(ren).name);if(t?.trim()){node(ren).name=t.trim();changed()}}
+};
+$('edges').onclick=ev=>{
+ const {x,re}=ev.target.dataset;
+ if(x!=null){S.edges.splice(+x,1);changed()}
+ if(re!=null){const e=S.edges[+re];delete e.manual;route(e);changed()}
+};
+$('edges').onchange=ev=>{
+ const e=S.edges[ev.target.dataset.w],v=parseFloat(ev.target.value);
+ if(v>=0)e.manual=v;else delete e.manual;
+ changed();
+};
+$('modes').onclick=ev=>{
+ const m=ev.target.dataset.m;if(!m)return;
+ mode=m;pick=null;
+ [...$('modes').children].forEach(b=>b.classList.toggle('on',b===ev.target));
+ say({add:'Ketuk peta untuk menambah node.',link:'Ketuk dua node untuk menghubungkannya.',edit:'Geser node untuk memindahkannya.'}[m]);
+ draw();
+};
+
+/* Dijkstra (graf tak berarah) */
+$('run').onclick=()=>{
+ const s=$('from').value,t=$('to').value;
+ if(!s||!t)return;
+ if(S.edges.some(e=>km(e)==null)){say('Tunggu sampai semua ruas selesai dihitung.');return}
+ const d={},prev={},open=new Set(S.nodes.map(n=>n.id));
+ open.forEach(i=>d[i]=Infinity);d[s]=0;
+ while(open.size){
+  const u=[...open].reduce((a,b)=>d[b]<d[a]?b:a);
+  if(d[u]===Infinity||u===t)break;
+  open.delete(u);
+  for(const e of S.edges){
+   const v=e.from===u?e.to:e.to===u?e.from:null;
+   if(v&&open.has(v)&&d[u]+km(e)<d[v]){d[v]=d[u]+km(e);prev[v]=u}
+  }
+ }
+ if(d[t]===Infinity){path=[];$('result').textContent='Belum ada jalur yang menghubungkan kedua node.';draw();return}
+ path=[t];while(path[0]!==s)path.unshift(prev[path[0]]);
+ $('result').textContent=`${path.join(' → ')} = ${d[t].toFixed(3)} km`;
+ draw();
+};
+
+/* Simpan, buka, ekspor */
+function download(name,text,type){
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function load(data){
+ const ids=new Set();
+ for(const n of data.nodes){
+  if(!/^[A-Z]+$/.test(n.id)||ids.has(n.id)||!Number.isFinite(n.lat)||!Number.isFinite(n.lng))throw Error('node');
+  ids.add(n.id);n.name=String(n.name);
+ }
+ for(const e of data.edges){
+  if(!ids.has(e.from)||!ids.has(e.to))throw Error('ruas');
+  if(e.km!=null&&!Number.isFinite(e.km))throw Error('bobot');
+  if(e.manual!=null&&!Number.isFinite(e.manual))throw Error('bobot');
+  if(e.source!=='jalan')e.source=e.km==null?'menghitung':'garis lurus';
+ }
+ S={nodes:data.nodes,edges:data.edges};pick=null;
+ S.edges.filter(e=>e.km==null||!e.geo).forEach(route);
+ changed();
+}
+$('save').onclick=()=>download('proyek-dijkstra.json',JSON.stringify(S),'application/json');
+$('open').onchange=async ev=>{
+ const f=ev.target.files[0];if(!f)return;
+ try{load(JSON.parse(await f.text()));say('Proyek dibuka.')}catch{say('File bukan proyek yang valid.')}
+ ev.target.value='';
+};
+$('csv').onclick=()=>{
+ const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s)&&typeof v==='string')s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ const num=v=>v==null?'':String(v).replace('.',',');
+ const rows=[['Node asal','Nama asal','Node tujuan','Nama tujuan','Bobot (km)','Sumber'],
+  ...S.edges.map(e=>[e.from,node(e.from).name,e.to,node(e.to).name,num(km(e)),e.manual!=null?'manual':e.source])];
+ download('bobot-ruas.csv','\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n'),'text/csv;charset=utf-8');
+};
+$('reset').onclick=()=>{if(confirm('Hapus proyek ini dan mulai baru?')){S=fresh();pick=null;changed()}};
+
+$('tabs').onclick=ev=>{const t=ev.target.dataset.t;if(!t)return;
+ [...$('tabs').children].forEach(b=>b.classList.toggle('on',b===ev.target));
+ document.querySelectorAll('section').forEach(x=>x.classList.toggle('on',x.id===t))};
+$('fit').onclick=()=>{if(S.nodes.length)map.fitBounds(S.nodes.map(n=>[n.lat,n.lng]),{padding:[50,80]})};
+new ResizeObserver(()=>map.invalidateSize()).observe($('map'));
+say('Ketuk peta untuk menambah node.');
+try{const old=localStorage.getItem(KEY);if(old)load(JSON.parse(old));else draw();$('fit').click()}catch{S=fresh();draw()}
+</script>
+</body>
+</html>
