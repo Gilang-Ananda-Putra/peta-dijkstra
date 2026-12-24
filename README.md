@@ -20,6 +20,7 @@
 | 📊 | Tabel bobot, bisa diedit atau dihapus |
 | 🧮 | Rute terpendek dengan algoritma Dijkstra |
 | 💾 | Simpan/buka proyek (.json) dan ekspor CSV |
+| 🔎 | Cari tempat, atau tempel koordinat / link panjang Google Maps |
 | 📱 | Bisa dipakai di HP dan desktop |
 
 ## 🚀 Hosting di GitHub Pages
